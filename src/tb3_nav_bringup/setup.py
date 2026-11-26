@@ -17,10 +17,10 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='yang6198',
-    maintainer_email='yang6198@todo.todo',
-    description='TODO: Package description',
-    license='TODO: License declaration',
+    maintainer='yangguofeng-dev',
+    maintainer_email='323067350+yangguofeng-dev@users.noreply.github.com',
+    description='Launch, parameters and cmd_vel monitor for Nav2 TurtleBot3 simulation',
+    license='Apache-2.0',
     extras_require={
         'test': [
             'pytest',

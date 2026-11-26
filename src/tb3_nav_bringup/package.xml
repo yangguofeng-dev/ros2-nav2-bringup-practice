@@ -3,9 +3,9 @@
 <package format="3">
   <name>tb3_nav_bringup</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="yang6198@todo.todo">yang6198</maintainer>
-  <license>TODO: License declaration</license>
+  <description>Launch, parameters and cmd_vel monitor for Nav2 TurtleBot3 simulation</description>
+  <maintainer email="323067350+yangguofeng-dev@users.noreply.github.com">yangguofeng-dev</maintainer>
+  <license>Apache-2.0</license>
 
   <depend>launch</depend>
   <exec_depend>rclpy</exec_depend>
