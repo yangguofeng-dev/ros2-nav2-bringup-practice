@@ -27,7 +27,7 @@
     export TURTLEBOT3_MODEL=waffle
     ros2 launch tb3_nav_bringup tb3_sim.launch.py
 
-## Planned
+## Planned change test
 
 - Troubleshooting notes (wrong YAML key, wrong plugin name, QoS, use_sim_time)
 - C++ version of cmd_vel_watch
