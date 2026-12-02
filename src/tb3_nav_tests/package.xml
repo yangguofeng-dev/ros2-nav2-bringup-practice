@@ -3,9 +3,9 @@
 <package format="3">
   <name>tb3_nav_tests</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
-  <maintainer email="323067350+yangguofeng-dev@users.noreply.github.com">yang6198</maintainer>
-  <license>TODO: License declaration</license>
+  <description>Automated NavigateToPose regression tests for Nav2 simulation</description>
+  <maintainer email="323067350+yangguofeng-dev@users.noreply.github.com">yangguofeng-dev</maintainer>
+  <license>Apache-2.0</license>
 
   <depend>rclpy</depend>
   <depend>nav2_msgs</depend>

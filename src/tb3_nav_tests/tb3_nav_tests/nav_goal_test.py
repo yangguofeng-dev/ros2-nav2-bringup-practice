@@ -48,7 +48,10 @@ class NavGoalTest(Node):
         res = result_future.result()
 
         ok = res.status == GoalStatus.STATUS_SUCCEEDED
-        self.get_logger().info(f'finished: status={res.status} success={ok}')
+        detail = res.result
+        self.get_logger().info(
+            f'finished: status={res.status} success={ok} '
+            f'error_code={detail.error_code} error_msg="{detail.error_msg}"')
         return 0 if ok else 3
 
 

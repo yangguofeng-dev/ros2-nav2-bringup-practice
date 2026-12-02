@@ -13,10 +13,10 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='yang6198',
+    maintainer='yangguofeng-dev',
     maintainer_email='323067350+yangguofeng-dev@users.noreply.github.com',
-    description='TODO: Package description',
-    license='TODO: License declaration',
+    description='Automated NavigateToPose regression tests for Nav2 simulation',
+    license='Apache-2.0',
     extras_require={
         'test': [
             'pytest',

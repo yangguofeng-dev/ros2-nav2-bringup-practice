@@ -32,3 +32,11 @@
 - Troubleshooting notes (wrong YAML key, wrong plugin name, QoS, use_sim_time)
 - C++ version of cmd_vel_watch
 - Automated navigation tests
+
+## tb3_nav_tests
+
+Automated navigation tests for the Nav2 simulation.
+
+- `nav_goal_test`: sends one `NavigateToPose` goal and prints feedback.
+  Exit codes: 0 succeeded, 1 server unavailable, 2 goal rejected, 3 not succeeded.
+  On failure it also prints the Nav2 `error_code`.
