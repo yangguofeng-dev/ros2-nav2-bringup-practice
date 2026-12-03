@@ -1,8 +1,10 @@
-"""Automated Nav2 regression test: localize, wait for activation, run goal cases.
+"""Automated Nav2 regression test: localize, wait for activation, run goal cases N rounds.
 
 Exit codes: 0 all cases passed, 1 some case failed, 2 setup failed.
+Writes a CSV and a Markdown report into report_dir.
 """
 import math
+import os
 import time
 
 import rclpy
@@ -19,6 +21,7 @@ from rclpy.time import Time
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from tb3_nav_tests.metrics import duration_sec, fmt, path_length
+from tb3_nav_tests.report import build_markdown, classify, write_csv
 
 # name, goal x, goal y, expect success, expected error_code (None = do not check)
 CASES = [
@@ -54,6 +57,9 @@ class NavBatchTest(Node):
         self.declare_parameter('init_x', -2.0)
         self.declare_parameter('init_y', -0.5)
         self.declare_parameter('init_yaw', 0.0)
+        self.declare_parameter('repeat', 1)
+        self.declare_parameter('tag', 'run')
+        self.declare_parameter('report_dir', '~/nav_test_reports')
 
         self.client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
         self.init_pub = self.create_publisher(
@@ -223,50 +229,79 @@ class NavBatchTest(Node):
         return result
 
     # ---------- main flow ----------
-    def run(self):
-        log = self.get_logger()
+    def setup(self):
+        """Prepare the environment. Return None if ready, else a reason string."""
         if not self.wait_for_clock():
-            log.error('SETUP FAILED: no /clock (is the simulation running?)')
-            return 2
+            return 'no /clock (is the simulation running?)'
         if not self.client.wait_for_server(timeout_sec=60.0):
-            log.error('SETUP FAILED: navigate_to_pose action server not found')
-            return 2
+            return 'navigate_to_pose action server not found'
         if not self.localize():
-            log.error('SETUP FAILED: no TF map->base_footprint after initial pose')
-            return 2
+            return 'no TF map->base_footprint after initial pose'
         self.spin_for(SETTLE_SEC)
         if not self.wait_for_nav_active():
-            log.error('SETUP FAILED: bt_navigator never became active')
-            return 2
+            return 'bt_navigator never became active'
+        return None
 
+    def run_case(self, rnd, name, x, y, expect_ok, expect_code):
+        log = self.get_logger()
+        log.info(f'--- round {rnd} case {name}: goal=({x}, {y}) expect_success={expect_ok}')
+        r = self.navigate(x, y)
+        got_ok = r['outcome'] == 'SUCCEEDED'
+        passed = got_ok == expect_ok
+        if passed and expect_code is not None:
+            passed = r['code'] == expect_code
+        if passed and got_ok:
+            # independent check: robot must really be near the goal
+            passed = r['final_err'] is not None and r['final_err'] <= MAX_FINAL_ERR
+        r.update(round=rnd, name=name, x=x, y=y, expect_ok=expect_ok, passed=passed)
+        r['code_name'] = ERROR_NAMES.get(r['code'], str(r['code']))
+        r['category'] = classify(r['outcome'], r['code'], expect_ok, passed)
+        log.info(f"    outcome={r['outcome']} error_code={r['code']}({r['code_name']}) "
+                 f"category={r['category']}")
+        return r
+
+    def write_reports(self, rows, repeat, tag, setup_error):
+        out_dir = os.path.expanduser(self.get_parameter('report_dir').value)
+        os.makedirs(out_dir, exist_ok=True)
+        stamp = time.strftime('%Y%m%d_%H%M%S')
+        base = os.path.join(out_dir, f'report_{tag}_{stamp}')
+        write_csv(rows, base + '.csv')
+        with open(base + '.md', 'w', encoding='utf-8') as f:
+            f.write(build_markdown(
+                rows, tag, repeat, time.strftime('%Y-%m-%d %H:%M:%S'), setup_error))
+        self.get_logger().info(f'report written: {base}.csv / {base}.md')
+
+    def run(self):
+        log = self.get_logger()
+        repeat = int(self.get_parameter('repeat').value)
+        tag = self.get_parameter('tag').value
+
+        setup_error = self.setup()
         rows = []
-        for name, x, y, expect_ok, expect_code in CASES:
-            log.info(f'--- case {name}: goal=({x}, {y}) expect_success={expect_ok}')
-            r = self.navigate(x, y)
-            got_ok = r['outcome'] == 'SUCCEEDED'
-            passed = got_ok == expect_ok
-            if passed and expect_code is not None:
-                passed = r['code'] == expect_code
-            if passed and got_ok:
-                # independent check: robot must really be near the goal
-                passed = r['final_err'] is not None and r['final_err'] <= MAX_FINAL_ERR
-            r['name'] = name
-            r['passed'] = passed
-            r['code_name'] = ERROR_NAMES.get(r['code'], str(r['code']))
-            rows.append(r)
-            log.info(f"    outcome={r['outcome']} error_code={r['code']}({r['code_name']})")
+        if setup_error is None:
+            for rnd in range(1, repeat + 1):
+                log.info(f'===== round {rnd}/{repeat} =====')
+                for case in CASES:
+                    rows.append(self.run_case(rnd, *case))
+                self.spin_for(1.0)
+        else:
+            log.error(f'SETUP FAILED: {setup_error}')
 
         log.info('================ SUMMARY ================')
-        log.info(f"{'result':6s} {'case':13s} {'outcome':10s} {'code':20s} "
-                 f"{'nav_s':>6s} {'path_m':>6s} {'recov':>5s} {'err_m':>6s}")
+        log.info(f"{'result':6s} {'rnd':>3s} {'case':13s} {'outcome':10s} {'code':22s} "
+                 f"{'nav_s':>6s} {'path_m':>6s} {'recov':>5s} {'err_m':>6s}  category")
         for r in rows:
             mark = 'PASS' if r['passed'] else 'FAIL'
             code = f"{r['code']}({r['code_name']})"
-            log.info(f"{mark:6s} {r['name']:13s} {r['outcome']:10s} {code:20s} "
-                     f"{fmt(r['nav_time'], 1):>6s} {fmt(r['path_len']):>6s} "
-                     f"{r['recoveries']:>5d} {fmt(r['final_err']):>6s}")
+            log.info(f"{mark:6s} {r['round']:>3d} {r['name']:13s} {r['outcome']:10s} "
+                     f"{code:22s} {fmt(r['nav_time'], 1):>6s} {fmt(r['path_len']):>6s} "
+                     f"{r['recoveries']:>5d} {fmt(r['final_err']):>6s}  {r['category']}")
         n_pass = sum(1 for r in rows if r['passed'])
         log.info(f'{n_pass}/{len(rows)} passed')
+        self.write_reports(rows, repeat, tag, setup_error)
+
+        if setup_error is not None:
+            return 2
         return 0 if n_pass == len(rows) else 1
 
 
