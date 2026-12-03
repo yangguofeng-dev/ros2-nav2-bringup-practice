@@ -41,7 +41,7 @@ echo "[run_regression] starting simulation, log: $SIM_LOG"
 setsid ros2 launch tb3_nav_bringup tb3_sim.launch.py "$@" > "$SIM_LOG" 2>&1 &
 SIM_PID=$!
 
-ros2 run tb3_nav_tests nav_batch_test 2>&1 | tee "$TEST_LOG"
+ros2 run tb3_nav_tests nav_batch_test --ros-args -p repeat:="${REPEAT:-1}" -p tag:="${TAG:-run}" 2>&1 | tee "$TEST_LOG"
 CODE=${PIPESTATUS[0]}
 echo "[run_regression] test exit code: $CODE (logs in $LOG_DIR)"
 exit "$CODE"
