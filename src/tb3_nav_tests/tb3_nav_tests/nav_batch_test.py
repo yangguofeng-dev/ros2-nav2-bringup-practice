@@ -16,7 +16,9 @@ from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.time import Time
-from tf2_ros import Buffer, TransformListener
+from tf2_ros import Buffer, TransformException, TransformListener
+
+from tb3_nav_tests.metrics import duration_sec, fmt, path_length
 
 # name, goal x, goal y, expect success, expected error_code (None = do not check)
 CASES = [
@@ -40,6 +42,7 @@ ERROR_NAMES = {
 SETTLE_SEC = 2.0          # let costmaps fill after localization
 ACCEPT_TIMEOUT = 10.0     # wait for goal accept/reject
 RESULT_TIMEOUT = 120.0    # wait for navigation result
+MAX_FINAL_ERR = 0.35      # xy_goal_tolerance 0.25 + margin (meters)
 
 
 class NavBatchTest(Node):
@@ -60,6 +63,7 @@ class NavBatchTest(Node):
         self.state_client = self.create_client(GetState, 'bt_navigator/get_state')
         self.manager_client = self.create_client(
             ManageLifecycleNodes, 'lifecycle_manager_navigation/manage_nodes')
+        self._reset_feedback()
 
     # ---------- helpers ----------
     def spin_for(self, sec):
@@ -154,9 +158,32 @@ class NavBatchTest(Node):
             return True
         return False
 
-    # ---------- stage: navigation ----------
+    # ---------- stage: navigation + metrics ----------
+    def _reset_feedback(self):
+        self._points = []
+        self._nav_time = None
+        self._recoveries = 0
+
+    def on_feedback(self, msg):
+        fb = msg.feedback
+        p = fb.current_pose.pose.position
+        self._points.append((p.x, p.y))
+        self._nav_time = duration_sec(fb.navigation_time)
+        self._recoveries = max(self._recoveries, fb.number_of_recoveries)
+
+    def final_error(self, gx, gy):
+        """Distance from robot (measured by TF) to the goal, or None."""
+        self.spin_for(0.5)
+        try:
+            t = self.tf_buffer.lookup_transform('map', 'base_footprint', Time())
+        except TransformException:
+            return None
+        p = t.transform.translation
+        return math.hypot(p.x - gx, p.y - gy)
+
     def navigate(self, x, y):
-        """Return (outcome, error_code, seconds)."""
+        """Send one goal and return a dict of outcome + metrics."""
+        self._reset_feedback()
         t0 = time.monotonic()
         goal = NavigateToPose.Goal()
         goal.pose.header.frame_id = 'map'
@@ -165,23 +192,34 @@ class NavBatchTest(Node):
         goal.pose.pose.position.y = y
         goal.pose.pose.orientation.w = 1.0
 
-        send_fut = self.client.send_goal_async(goal)
+        result = {'outcome': None, 'code': -1}
+        send_fut = self.client.send_goal_async(
+            goal, feedback_callback=self.on_feedback)
         rclpy.spin_until_future_complete(self, send_fut, timeout_sec=ACCEPT_TIMEOUT)
         if not send_fut.done():
-            return 'ACCEPT_TIMEOUT', -1, time.monotonic() - t0
-        handle = send_fut.result()
-        if not handle.accepted:
-            return 'REJECTED', -1, time.monotonic() - t0
+            result['outcome'] = 'ACCEPT_TIMEOUT'
+        elif not send_fut.result().accepted:
+            result['outcome'] = 'REJECTED'
+        else:
+            handle = send_fut.result()
+            result_fut = handle.get_result_async()
+            rclpy.spin_until_future_complete(
+                self, result_fut, timeout_sec=RESULT_TIMEOUT)
+            if not result_fut.done():
+                cancel_fut = handle.cancel_goal_async()
+                rclpy.spin_until_future_complete(self, cancel_fut, timeout_sec=5.0)
+                result['outcome'] = 'TIMEOUT'
+            else:
+                res = result_fut.result()
+                result['outcome'] = STATUS_NAMES.get(res.status, f'STATUS_{res.status}')
+                result['code'] = res.result.error_code
 
-        result_fut = handle.get_result_async()
-        rclpy.spin_until_future_complete(self, result_fut, timeout_sec=RESULT_TIMEOUT)
-        if not result_fut.done():
-            cancel_fut = handle.cancel_goal_async()
-            rclpy.spin_until_future_complete(self, cancel_fut, timeout_sec=5.0)
-            return 'TIMEOUT', -1, time.monotonic() - t0
-        res = result_fut.result()
-        outcome = STATUS_NAMES.get(res.status, f'STATUS_{res.status}')
-        return outcome, res.result.error_code, time.monotonic() - t0
+        result['wall_sec'] = time.monotonic() - t0
+        result['nav_time'] = self._nav_time
+        result['path_len'] = path_length(self._points) if self._points else None
+        result['recoveries'] = self._recoveries
+        result['final_err'] = self.final_error(x, y)
+        return result
 
     # ---------- main flow ----------
     def run(self):
@@ -203,20 +241,30 @@ class NavBatchTest(Node):
         rows = []
         for name, x, y, expect_ok, expect_code in CASES:
             log.info(f'--- case {name}: goal=({x}, {y}) expect_success={expect_ok}')
-            outcome, code, secs = self.navigate(x, y)
-            got_ok = outcome == 'SUCCEEDED'
+            r = self.navigate(x, y)
+            got_ok = r['outcome'] == 'SUCCEEDED'
             passed = got_ok == expect_ok
             if passed and expect_code is not None:
-                passed = code == expect_code
-            code_name = ERROR_NAMES.get(code, str(code))
-            log.info(f'    outcome={outcome} error_code={code}({code_name}) time={secs:.1f}s')
-            rows.append((name, passed, outcome, code, code_name, secs))
+                passed = r['code'] == expect_code
+            if passed and got_ok:
+                # independent check: robot must really be near the goal
+                passed = r['final_err'] is not None and r['final_err'] <= MAX_FINAL_ERR
+            r['name'] = name
+            r['passed'] = passed
+            r['code_name'] = ERROR_NAMES.get(r['code'], str(r['code']))
+            rows.append(r)
+            log.info(f"    outcome={r['outcome']} error_code={r['code']}({r['code_name']})")
 
         log.info('================ SUMMARY ================')
-        for name, passed, outcome, code, code_name, secs in rows:
-            mark = 'PASS' if passed else 'FAIL'
-            log.info(f'{mark}  {name:14s} {outcome:10s} {code}({code_name}) {secs:.1f}s')
-        n_pass = sum(1 for r in rows if r[1])
+        log.info(f"{'result':6s} {'case':13s} {'outcome':10s} {'code':20s} "
+                 f"{'nav_s':>6s} {'path_m':>6s} {'recov':>5s} {'err_m':>6s}")
+        for r in rows:
+            mark = 'PASS' if r['passed'] else 'FAIL'
+            code = f"{r['code']}({r['code_name']})"
+            log.info(f"{mark:6s} {r['name']:13s} {r['outcome']:10s} {code:20s} "
+                     f"{fmt(r['nav_time'], 1):>6s} {fmt(r['path_len']):>6s} "
+                     f"{r['recoveries']:>5d} {fmt(r['final_err']):>6s}")
+        n_pass = sum(1 for r in rows if r['passed'])
         log.info(f'{n_pass}/{len(rows)} passed')
         return 0 if n_pass == len(rows) else 1
 
