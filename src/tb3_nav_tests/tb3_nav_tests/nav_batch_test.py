@@ -71,7 +71,7 @@ class NavBatchTest(Node):
         while time.monotonic() < end:
             rclpy.spin_once(self, timeout_sec=0.1)
 
-    def wait_for_clock(self, timeout=15.0):
+    def wait_for_clock(self, timeout=60.0):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self.get_clock().now().nanoseconds > 0:
@@ -218,7 +218,8 @@ class NavBatchTest(Node):
         result['nav_time'] = self._nav_time
         result['path_len'] = path_length(self._points) if self._points else None
         result['recoveries'] = self._recoveries
-        result['final_err'] = self.final_error(x, y)
+        succeeded = result['outcome'] == 'SUCCEEDED'
+        result['final_err'] = self.final_error(x, y) if succeeded else None
         return result
 
     # ---------- main flow ----------
@@ -227,7 +228,7 @@ class NavBatchTest(Node):
         if not self.wait_for_clock():
             log.error('SETUP FAILED: no /clock (is the simulation running?)')
             return 2
-        if not self.client.wait_for_server(timeout_sec=15.0):
+        if not self.client.wait_for_server(timeout_sec=60.0):
             log.error('SETUP FAILED: navigate_to_pose action server not found')
             return 2
         if not self.localize():
