@@ -24,7 +24,8 @@ setup(
     },
     entry_points={
         'console_scripts': [
-            'nav_goal_test = tb3_nav_tests.nav_goal_test:main'
+            'nav_goal_test = tb3_nav_tests.nav_goal_test:main',
+            'nav_batch_test = tb3_nav_tests.nav_batch_test:main',
         ],
     },
 )
