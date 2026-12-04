@@ -26,6 +26,7 @@ setup(
         'console_scripts': [
             'nav_goal_test = tb3_nav_tests.nav_goal_test:main',
             'nav_batch_test = tb3_nav_tests.nav_batch_test:main',
+            'nav_compare = tb3_nav_tests.compare_reports:main',
         ],
     },
 )
