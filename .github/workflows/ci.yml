@@ -1,0 +1,25 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install tools
+        run: python -m pip install pytest flake8
+
+      - name: Static check (flake8)
+        run: flake8 --max-line-length=99 src
+
+      - name: Unit tests (pure logic, no ROS, no simulation)
+        working-directory: src/tb3_nav_tests
+        run: python -m pytest test/test_metrics.py test/test_report.py test/test_compare.py -v
